@@ -42,6 +42,8 @@ Day 2 adds a processed_events table (Stripe event id) for webhook dedup.
   are checked before either is inserted.
 - Same Idempotency-Key replays the stored response with no new events.
 - Billing month = calendar month in UTC.
+- Reusing an Idempotency-Key with a different request body returns 422
+  (the request fingerprint is stored inside response_snapshot).
 
 ## Layers
 routes (app/api) -> services (app/services) -> repositories (app/repositories) -> Postgres
