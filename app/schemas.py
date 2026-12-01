@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, Field
 
 
@@ -21,3 +23,22 @@ class GenerateResponse(BaseModel):
 class CheckoutResponse(BaseModel):
     checkout_url: str
     session_id: str
+
+
+class UsageItem(BaseModel):
+    used: int
+    limit: int
+
+
+class UsageDetail(BaseModel):
+    api_calls: UsageItem
+    ai_tokens: UsageItem
+
+
+class UsageResponse(BaseModel):
+    tenant_id: str
+    plan: str
+    status: str
+    period_start: datetime
+    period_end: datetime
+    usage: UsageDetail
