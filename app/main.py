@@ -3,13 +3,14 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api import checkout, generate
+from app.api import checkout, generate, webhooks
 from app.db import get_db
 from app.errors import AppError
 
 app = FastAPI(title="Usage Metering & Billing Engine")
 app.include_router(generate.router)
 app.include_router(checkout.router)
+app.include_router(webhooks.router)
 
 
 @app.exception_handler(AppError)

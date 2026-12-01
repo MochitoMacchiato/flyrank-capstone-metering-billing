@@ -58,3 +58,13 @@ class UsageEvent(Base):
         CheckConstraint("quantity > 0", name="ck_usage_quantity_positive"),
         Index("ix_usage_rollup", "tenant_id", "usage_type", "created_at"),
     )
+
+
+class ProcessedEvent(Base):
+    """One row per Stripe event we have fully handled. The primary key is the dedup guard."""
+
+    __tablename__ = "processed_events"
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)  # Stripe event id (evt_...)
+    event_type: Mapped[str] = mapped_column(String(100))
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

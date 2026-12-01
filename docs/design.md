@@ -49,6 +49,18 @@ Day 2 adds a processed_events table (Stripe event id) for webhook dedup.
   if the quota is now exhausted.
 - Demo-only "tiny" plan (5 calls, 100 tokens) and a past_due tenant are seeded
   to demonstrate the quota boundary and 402 quickly.
+- Webhooks: the signature is verified against the raw request body before anything
+  else (forged or missing -> 400). Each handled event id is claimed in
+  processed_events (INSERT ... ON CONFLICT DO NOTHING) in the same transaction as
+  the plan change, so a duplicate is acknowledged with 200 and ignored, and a
+  failed handler rolls the claim back so Stripe's retry can succeed.
+- Only checkout.session.completed links a tenant to a Stripe subscription and
+  upgrades it to Pro. subscription.updated/deleted only change a subscription
+  already linked by stripe_subscription_id, so a late event cannot resurrect Pro.
+- subscription.deleted returns the tenant to the Free plan with status active
+  (Free limits, re-subscribing possible). 402 applies to past_due and other
+  non-active states.
+- Known limitation: events are not ordered by timestamp.
 
 ## Layers
 routes (app/api) -> services (app/services) -> repositories (app/repositories) -> Postgres
