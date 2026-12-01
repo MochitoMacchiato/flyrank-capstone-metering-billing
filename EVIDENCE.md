@@ -25,16 +25,30 @@ Same request, same `Idempotency-Key: probe1-001`, sent twice.
 First request:
 ```
 curl.exe -i -X POST http://localhost:8000/generate -H "Content-Type: application/json" -H "X-Tenant-Id: 00000000-0000-0000-0000-000000000001" -H "Idempotency-Key: probe1-001" --data "@body.json"
+
+Header:
+HTTP/1.1 200 OK
+date: Tue, 01 Dec 2026 05:29:14 GMT
+server: uvicorn
+content-length: 164
+content-type: application/json
+
+Body:
+{"tenant_id":"00000000-0000-0000-0000-000000000001","idempotency_key":"probe1-001","output":"Simulated response to: hello","usage":{"api_calls":1,"ai_tokens":2500}}
 ```
 
 Second request (identical command):
 ```
+Header:
 HTTP/1.1 200 OK
 date: Tue, 01 Dec 2026 05:29:17 GMT
 server: uvicorn
 content-length: 164
 content-type: application/json
 idempotent-replay: true
+
+Body:
+{"tenant_id":"00000000-0000-0000-0000-000000000001","idempotency_key":"probe1-001","output":"Simulated response to: hello","usage":{"api_calls":1,"ai_tokens":2500}}
 ```
 
 Database after both requests:
@@ -102,6 +116,14 @@ Stored usage afterwards (the rejected request stored nothing):
 
 Tenant with a `past_due` subscription:
 ```
+Header:
+HTTP/1.1 402 Payment Required
+date: Tue, 01 Dec 2026 05:36:51 GMT
+server: uvicorn
+content-length: 130
+content-type: application/json
+
+Body:
 {"error":"subscription_inactive","message":"Subscription is past_due. Update payment or upgrade to continue.","status":"past_due"}
 ```
 
@@ -109,6 +131,14 @@ Tenant with a `past_due` subscription:
 
 Another tenant is unaffected while the tiny tenant is at its limit:
 ```
+Header:
+HTTP/1.1 200 OK
+date: Tue, 01 Dec 2026 05:37:22 GMT
+server: uvicorn
+content-length: 156
+content-type: application/json
+
+Body:
 {"tenant_id":"00000000-0000-0000-0000-000000000001","idempotency_key":"iso-001","output":"Simulated response to: hi","usage":{"api_calls":1,"ai_tokens":20}}
 ```
 
@@ -125,4 +155,12 @@ check and the rollup index:
  idempotency_key   | character varying(255)   |           | not null | 
  response_snapshot | jsonb                    |           |          | 
  created_at        | timestamp with time zone |           | not null | now()
+Indexes:
+    "usage_events_pkey" PRIMARY KEY, btree (id)
+    "ix_usage_rollup" btree (tenant_id, usage_type, created_at)
+    "uq_usage_idempotency" UNIQUE CONSTRAINT, btree (tenant_id, idempotency_key, usage_type)
+Check constraints:
+    "ck_usage_quantity_positive" CHECK (quantity > 0)
+Foreign-key constraints:
+    "usage_events_tenant_id_fkey" FOREIGN KEY (tenant_id) REFERENCES tenants(id)
 ```
