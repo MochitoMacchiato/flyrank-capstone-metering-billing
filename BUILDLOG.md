@@ -21,6 +21,9 @@ own repo and database.
 - Explaining concepts (idempotency, row locks, `ON CONFLICT`, migrations) at the level I needed.
 - Catching mistakes in my own edits (seed script, evidence gaps).
 - Writing the evidence commands so the probes are reproducible.
+- Scaffolding the Stripe Checkout endpoint, the verified webhook handler, `processed_events` dedup and `GET /usage`, then explaining each file in the same six-part format.
+- Writing `scripts/replay_event.py`, which re-signs a real Stripe event locally so I could prove replay dedup (the Stripe CLI can't re-deliver to a listener).
+- Giving the exact PowerShell commands to capture Probe 3 and 4 evidence.
 
 ## Where AI was wrong, or I had to fix things
 - **Bash commands on Windows.** The first setup steps used `touch`, `&&` and `source`,
@@ -46,6 +49,9 @@ own repo and database.
   I didn't change anything.
 - Stripe doesn't support Philippines-based accounts, so I had to register under another 
   country for test mode only.
+- **Placeholder command.** The Stripe CLI example used `prod_XXXXXXXX` as a stand-in product id. I ran it as written and got "No such product". I created the product first and used its real `prod_...` id.
+- **Key and price from different Stripe accounts.** `Price.retrieve` failed with "No such price". The `sk_test_` key in `.env` belonged to a different account than the CLI that created the price. I compared account ids with `stripe.Account.retrieve()` and replaced the key with the one from the sandbox I currently have open in tab.
+- **AI design revised.** The plan said I could find tenants through metadata so webhook events could arrive in any order. That would let a late `customer.subscription.updated` bring Pro back after a delete. I changed it so only `checkout.session.completed` links and upgrades a tenant, and `updated`/`deleted` only touch subscriptions already linked by `stripe_subscription_id`. `docs/design.md` said 402 covered `canceled`, so I updated it: `deleted` now returns the tenant to Free.
 
 ## Notes by part
 
@@ -111,7 +117,7 @@ own repo and database.
 - Q: Why read the generated migration before applying it? A: Autogenerate is a draft. It
   can be empty if the models aren't imported, miss constraints, or read a rename as "drop
   and add", which loses data. I checked all four tables and the three constraints appear.
-- Q: How would I add `processed_events` on Day 2, and what wouldn't I do? A: Add the model
+- Q: How would I add `processed_events`, and what wouldn't I do? A: Add the model
   to `models.py`, run `alembic revision --autogenerate -m "add processed_events"`, review
   the new file, then `alembic upgrade head`. I would not edit the existing migration,
   because databases are already at that revision and history must stay fixed.
@@ -220,6 +226,75 @@ own repo and database.
   rejected with 429, all or nothing. The line that decides it is
   `if used + quantity > limit:` in `quota_service.py`.
 
+### `app/api/deps.py`
+- Holds `parse_tenant_id`, the shared check for the `X-Tenant-Id` header. It moved out of
+  `generate.py` when `/checkout` needed the same logic, so the rule lives in one place.
+- Q: What would a bad header reach without it? A: Postgres, as an invalid UUID, which
+  would surface as a 500. With it the client gets a clean 400.
+- Interview line: "I pulled tenant-header parsing into one shared helper that turns bad
+  input into a clean 400, so every route validates identity the same way."
+
+### `app/services/billing_service.py` and `app/api/checkout.py`
+- `POST /checkout` validates the tenant, rejects a tenant that is already active on Pro
+  (409), then asks Stripe for a subscription Checkout session. It writes nothing; the plan
+  change belongs to the webhook.
+- The tenant id is sent three times: `client_reference_id` and `metadata` on the session,
+  and `subscription_data.metadata` on the subscription, because later subscription events
+  don't carry the session.
+- Q: Why does the route stay a plain `def`? A: It only makes blocking calls, so FastAPI
+  runs it in a threadpool and the event loop isn't blocked.
+- Interview line: "The billing service validates tenant and subscription state before
+  calling Stripe and labels the session with the tenant id so webhooks can map events back."
+
+### `processed_events` and its migration
+- A table whose primary key is the Stripe event id. Inserting an id that already exists is
+  a no-op, so the database enforces "each event once", like `uq_usage_idempotency` does for
+  usage events. I added it as a new migration.
+- Q: Why a new migration? A: Databases are already at the the initial revision, so history stays
+  fixed and changes go on top.
+- Interview line: "Webhook dedup is a primary-key insert in the same transaction as the
+  state change, so duplicates are no-ops and a failed handler rolls the claim back."
+
+### `app/repositories/billing_repo.py`
+- All billing SQL: tenant and plan lookups, subscription lookups with `FOR UPDATE`, create
+  and update helpers that only `flush()`, and `claim_event` (`INSERT ... ON CONFLICT DO
+  NOTHING ... RETURNING`). It never commits.
+- Q: What does `claim_event` return on a duplicate? A: `False`, because the insert returned
+  no row.
+- Interview line: "The repository holds the SQL and row locks, and never commits, so the
+  service controls the transaction."
+
+### `app/services/webhook_service.py` and `app/api/webhooks.py`
+- The route reads the raw body bytes and the `Stripe-Signature` header and passes them on;
+  it declares no Pydantic model because the signature covers the exact bytes. It is
+  `async def` for `request.body()` and runs the blocking service in a threadpool.
+- The service verifies the signature first (forged or missing -> 400), ignores event types
+  it doesn't handle, claims the event id, runs the handler and commits in one transaction.
+  A handler error rolls everything back, including the claim, so Stripe's retry can succeed.
+- Only `checkout.session.completed` links and upgrades a tenant. `deleted` returns the
+  tenant to Free with status `active`.
+- Q: What happens to the claim row if the handler raises? A: The rollback removes it, Stripe
+  gets a 500, and its retry processes the event.
+- Interview line: "The webhook verifies the signature on the raw body, claims the event id
+  in the same transaction as the state change, and only links tenants from the checkout
+  event, so forged requests, duplicates and out-of-order events can't corrupt a plan."
+
+### `app/api/usage.py` and `app/services/usage_service.py`
+- `GET /usage` returns the current month's used and limit for each usage type, plus plan
+  and status. It reads my database, which mirrors Stripe through verified webhooks, and
+  reuses `quota_service`'s month functions so it can't disagree with enforcement.
+- Interview line: "`GET /usage` rolls up the month's events against the plan limits with
+  the same month logic as quota enforcement."
+
+### `scripts/replay_event.py`
+- Fetches a real event from Stripe, signs the exact bytes with HMAC-SHA256 over
+  `"{timestamp}.{body}"` using the webhook secret, and POSTs it repeatedly, with a fresh
+  signature each time. It proves replay dedup. It is a local replay, not a Stripe
+  re-delivery, because the Stripe CLI can't resend to a listener.
+- Interview line: "I proved webhook idempotency by replaying a signed real event and
+  showing the first delivery is processed and every replay is a no-op."
+
+
 ## Status
 - Schema, migrations, seed, idempotent metering, quota enforcement, Probes 1 and 2.
-- Next: Stripe Checkout and webhooks (Probes 3 and 4), then cost math (Probe 5).
+- Stripe Checkout, verified and deduplicated webhooks, minimal GET /usage, Probes 3 and 4.
