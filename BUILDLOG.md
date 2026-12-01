@@ -44,6 +44,8 @@ own repo and database.
   unreachable and the seed script hung. I started Docker and reran it.
 - Windows line-ending warnings (`LF will be replaced by CRLF`) on `git add` were harmless;
   I didn't change anything.
+- Stripe doesn't support Philippines-based accounts, so I had to register under another 
+  country for test mode only.
 
 ## Notes by part
 

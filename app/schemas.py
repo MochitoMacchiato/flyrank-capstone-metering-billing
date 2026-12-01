@@ -16,3 +16,8 @@ class GenerateResponse(BaseModel):
     idempotency_key: str
     output: str
     usage: UsageSummary
+
+
+class CheckoutResponse(BaseModel):
+    checkout_url: str
+    session_id: str

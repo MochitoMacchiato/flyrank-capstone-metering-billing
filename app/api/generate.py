@@ -1,24 +1,15 @@
-import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Response
 from sqlalchemy.orm import Session
 
+from app.api.deps import parse_tenant_id
 from app.db import get_db
 from app.errors import AppError
 from app.schemas import GenerateRequest, GenerateResponse
 from app.services import meter_service
 
 router = APIRouter()
-
-
-def _parse_tenant_id(value: str | None) -> uuid.UUID:
-    if not value:
-        raise AppError(400, "missing_tenant", "The X-Tenant-Id header is required.")
-    try:
-        return uuid.UUID(value)
-    except ValueError:
-        raise AppError(400, "invalid_tenant", "X-Tenant-Id must be a valid UUID.")
 
 
 def _validate_key(value: str | None) -> str:
@@ -37,7 +28,7 @@ def generate(
     x_tenant_id: Annotated[str | None, Header()] = None,
     idempotency_key: Annotated[str | None, Header()] = None,
 ):
-    tenant_id = _parse_tenant_id(x_tenant_id)
+    tenant_id = parse_tenant_id(x_tenant_id)
     key = _validate_key(idempotency_key)
 
     result, replayed = meter_service.record_generate(db, tenant_id, key, payload)
