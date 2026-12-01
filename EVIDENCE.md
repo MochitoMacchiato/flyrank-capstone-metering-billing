@@ -1,0 +1,128 @@
+# EVIDENCE
+
+One proof per requirement in Section 6 of the capstone brief.
+Environment: FastAPI + Postgres 16 (Docker), local. Tenant IDs are the fixed
+seed IDs in `scripts/seed.py` (…0001 free, …0002 pro, …0003 tiny: 5 calls /
+100 tokens, …0004 past_due).
+
+| # | Requirement | Status | Proof |
+|---|---|---|---|
+| 1 | One usage event under retries (Probe 1) | Done | Section 1 |
+| 2 | Over-limit requests rejected (Probe 2) | Done | Section 2 |
+| 3 | 429 / 402 with a clear message | Done | Sections 2 and 3 |
+| 4 | Monthly usage rolls up into cost | Day 3 | pending |
+| 5 | AI token pricing rules (Probe 5) | Day 3 | pending |
+| 6 | Pricing constants pinned in config | Day 3 | pending |
+| 7 | Stripe Checkout end to end (Probe 3) | Day 2 | pending |
+| 8 | Webhook signature + dedup (Probe 4) | Day 2 | pending |
+| 9 | Data model, migrations, tenant isolation | Partial | Section 4 |
+| 10 | README + diagram + required files | Day 3 | pending |
+
+## 1. Metering is idempotent (Probe 1)
+
+Same request, same `Idempotency-Key: probe1-001`, sent twice.
+
+First request:
+```
+curl.exe -i -X POST http://localhost:8000/generate -H "Content-Type: application/json" -H "X-Tenant-Id: 00000000-0000-0000-0000-000000000001" -H "Idempotency-Key: probe1-001" --data "@body.json"
+```
+
+Second request (identical command):
+```
+HTTP/1.1 200 OK
+date: Tue, 01 Dec 2026 05:29:17 GMT
+server: uvicorn
+content-length: 164
+content-type: application/json
+idempotent-replay: true
+```
+
+Database after both requests:
+```
+ usage_type | quantity | idempotency_key 
+------------+----------+-----------------
+ ai_tokens  |     2500 | probe1-001
+ api_calls  |        1 | probe1-001
+(2 rows)
+```
+
+Shows: the second response body is identical to the first, and only one
+`api_calls` and one `ai_tokens` event exist. The unique constraint
+`uq_usage_idempotency` makes duplicates impossible.
+
+## 2. Quota boundary (Probe 2)
+
+Documented rule: a request is allowed when `used + requested <= limit` and
+rejected when `used + requested > limit`. Tiny plan: 5 calls, 100 tokens/month.
+
+Six requests of 20 tokens:
+```
+request 1 -> 200
+request 2 -> 200
+request 3 -> 200
+request 4 -> 200
+request 5 -> 200
+request 6 -> 429
+```
+
+The request after the boundary:
+```
+HTTP/1.1 429 Too Many Requests
+date: Tue, 01 Dec 2026 05:35:08 GMT
+server: uvicorn
+retry-after: 2658290
+content-length: 190
+content-type: application/json
+
+{"error":"quota_exceeded","message":"Monthly api_calls quota exceeded: limit 5, used 5, requested 1.","usage_type":"api_calls","limit":5,"used":5,"requested":1,"retry_after_seconds":2658290}
+```
+
+A retry of an already-accepted request after the quota is full is replayed, not rejected:
+```
+HTTP/1.1 200 OK
+date: Tue, 01 Dec 2026 05:35:45 GMT
+server: uvicorn
+content-length: 155
+content-type: application/json
+idempotent-replay: true
+
+{"tenant_id":"00000000-0000-0000-0000-000000000003","idempotency_key":"tiny-3","output":"Simulated response to: hi","usage":{"api_calls":1,"ai_tokens":20}}
+```
+
+Stored usage afterwards (the rejected request stored nothing):
+```
+ usage_type | count | sum 
+------------+-------+-----
+ ai_tokens  |     5 | 100
+ api_calls  |     5 |   5
+(2 rows)
+```
+
+## 3. 402 for an inactive subscription
+
+Tenant with a `past_due` subscription:
+```
+{"error":"subscription_inactive","message":"Subscription is past_due. Update payment or upgrade to continue.","status":"past_due"}
+```
+
+## 4. Persistence and tenant isolation
+
+Another tenant is unaffected while the tiny tenant is at its limit:
+```
+{"tenant_id":"00000000-0000-0000-0000-000000000001","idempotency_key":"iso-001","output":"Simulated response to: hi","usage":{"api_calls":1,"ai_tokens":20}}
+```
+
+Schema from migrations, with the idempotency constraint, the positive-quantity
+check and the rollup index:
+```
+                                          Table "public.usage_events"
+      Column       |           Type           | Collation | Nullable |                 Default                  
+-------------------+--------------------------+-----------+----------+------------------------------------------
+ id                | bigint                   |           | not null | nextval('usage_events_id_seq'::regclass)
+ tenant_id         | uuid                     |           | not null | 
+ usage_type        | character varying(20)    |           | not null | 
+ quantity          | bigint                   |           | not null | 
+ idempotency_key   | character varying(255)   |           | not null | 
+ response_snapshot | jsonb                    |           |          | 
+ created_at        | timestamp with time zone |           | not null | now()
+```

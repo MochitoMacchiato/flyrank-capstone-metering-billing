@@ -1,10 +1,12 @@
 import uuid
 
-from sqlalchemy import select
+from datetime import datetime
+
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
-from app.models import Tenant, UsageEvent
+from app.models import Plan, Subscription, Tenant, UsageEvent
 
 
 def get_tenant_for_update(db: Session, tenant_id: uuid.UUID) -> Tenant | None:
@@ -43,3 +45,21 @@ def insert_event(
         .returning(UsageEvent.id)
     )
     return db.scalar(stmt)
+
+
+def get_subscription_and_plan(db: Session, tenant_id: uuid.UUID):
+    stmt = (
+        select(Subscription, Plan)
+        .join(Plan, Plan.id == Subscription.plan_id)
+        .where(Subscription.tenant_id == tenant_id)
+    )
+    return db.execute(stmt).first()   # (Subscription, Plan) or None
+
+
+def sum_usage(db: Session, tenant_id: uuid.UUID, usage_type: str, since: datetime) -> int:
+    stmt = select(func.coalesce(func.sum(UsageEvent.quantity), 0)).where(
+        UsageEvent.tenant_id == tenant_id,
+        UsageEvent.usage_type == usage_type,
+        UsageEvent.created_at >= since,
+    )
+    return int(db.scalar(stmt))

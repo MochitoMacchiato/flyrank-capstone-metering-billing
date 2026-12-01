@@ -4,12 +4,11 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from app.constants import AI_TOKENS, API_CALLS
 from app.errors import AppError
 from app.repositories import usage_repo
 from app.schemas import GenerateRequest
-
-API_CALLS = "api_calls"
-AI_TOKENS = "ai_tokens"
+from app.services import quota_service
 
 
 def _fingerprint(payload: GenerateRequest) -> str:
@@ -33,6 +32,7 @@ def record_generate(
 ) -> tuple[dict, bool]:
     """Meter one /generate call. Returns (response, was_replayed)."""
     fingerprint = _fingerprint(payload)
+    tokens = payload.simulated_output_tokens
 
     tenant = usage_repo.get_tenant_for_update(db, tenant_id)
     if tenant is None:
@@ -43,9 +43,12 @@ def record_generate(
         db.rollback()  # nothing to save; release the tenant lock now
         return _replay(existing, fingerprint), True
 
-    # ---- STEP 4: quota check goes here (before anything is inserted) ----
+    try:
+        quota_service.check_quota(db, tenant_id, {API_CALLS: 1, AI_TOKENS: tokens})
+    except AppError:
+        db.rollback()  # rejected: store nothing, release the lock
+        raise
 
-    tokens = payload.simulated_output_tokens
     response = {
         "tenant_id": str(tenant_id),
         "idempotency_key": key,

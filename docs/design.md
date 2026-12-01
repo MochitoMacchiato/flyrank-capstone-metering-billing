@@ -44,6 +44,11 @@ Day 2 adds a processed_events table (Stripe event id) for webhook dedup.
 - Billing month = calendar month in UTC.
 - Reusing an Idempotency-Key with a different request body returns 422
   (the request fingerprint is stored inside response_snapshot).
+- Check order inside one transaction: lock tenant -> replay existing key -> quota
+  check -> insert. A retried request that was already accepted is replayed even
+  if the quota is now exhausted.
+- Demo-only "tiny" plan (5 calls, 100 tokens) and a past_due tenant are seeded
+  to demonstrate the quota boundary and 402 quickly.
 
 ## Layers
 routes (app/api) -> services (app/services) -> repositories (app/repositories) -> Postgres
