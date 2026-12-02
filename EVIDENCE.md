@@ -498,3 +498,75 @@ docs/design.md
 tables, exact setup steps (`docker compose up -d`, `alembic upgrade head`,
 `python -m scripts.seed`, `uvicorn`, `stripe listen`), seeded tenants, and a limitations
 section. `capstone.yaml` has `run`, `seed`, `base_url` and the endpoints to probe.
+
+## 9. Automated tests
+
+Run against a separate `metering_test` database (created and migrated by the test run).
+```
+pytest -v
+
+================================================ test session starts ================================================
+configfile: pytest.ini
+testpaths: tests
+plugins: anyio-4.16.0
+collected 40 items 
+
+tests/test_idempotency.py::test_same_key_twice_records_one_event PASSED                                                                           [  2%]
+tests/test_idempotency.py::test_different_keys_are_separate_events PASSED                                                                         [  5%]
+tests/test_idempotency.py::test_same_key_on_two_tenants_is_not_shared PASSED                                                                      [  7%]
+tests/test_idempotency.py::test_key_reused_with_different_body_is_422 PASSED                                                                      [ 10%]
+tests/test_idempotency.py::test_concurrent_requests_with_one_key_create_one_event PASSED                                                          [ 12%]
+tests/test_pricing.py::test_worked_example_from_design_doc PASSED                                                                                 [ 15%]
+tests/test_pricing.py::test_month_totals_price_to_19009 PASSED                                                                                    [ 17%]
+tests/test_pricing.py::test_summing_first_differs_from_pricing_each_event PASSED                                                                  [ 20%]
+tests/test_pricing.py::test_reasoning_is_billed_as_output PASSED                                                                                  [ 22%]
+tests/test_pricing.py::test_cached_input_is_cheaper_than_fresh PASSED                                                                             [ 25%]
+tests/test_pricing.py::test_cached_is_not_added_on_top_of_input PASSED                                                                            [ 27%]
+tests/test_pricing.py::test_rounds_half_up_once PASSED                                                                                            [ 30%]
+tests/test_pricing.py::test_zero_usage_costs_nothing PASSED                                                                                       [ 32%]
+tests/test_pricing.py::test_cached_greater_than_input_is_rejected PASSED                                                                          [ 35%]
+tests/test_pricing.py::test_api_call_cost PASSED                                                                                                  [ 37%]
+tests/test_quota.py::test_api_call_boundary_5_ok_6th_rejected PASSED                                                                              [ 40%]
+tests/test_quota.py::test_token_boundary_exactly_at_limit_is_allowed PASSED                                                                       [ 42%]
+tests/test_quota.py::test_one_over_the_limit_is_all_or_nothing PASSED                                                                             [ 45%]
+tests/test_quota.py::test_input_and_reasoning_tokens_count_toward_quota PASSED                                                                    [ 47%]
+tests/test_quota.py::test_cached_tokens_are_not_double_counted_in_quota PASSED                                                                    [ 50%]
+tests/test_quota.py::test_retry_of_accepted_request_is_replayed_when_quota_is_full PASSED                                                         [ 52%]
+tests/test_quota.py::test_full_tenant_does_not_affect_another_tenant PASSED                                                                       [ 55%]
+tests/test_quota.py::test_past_due_subscription_is_402_and_stores_nothing PASSED                                                                  [ 57%]
+tests/test_usage_cost.py::test_fresh_tenant_costs_nothing PASSED                                                                                  [ 60%]
+tests/test_usage_cost.py::test_probe5_totals_match_hand_calculation PASSED                                                                        [ 62%]
+tests/test_usage_cost.py::test_replay_does_not_change_cost PASSED                                                                                 [ 65%]
+tests/test_validation.py::test_missing_idempotency_key_is_400 PASSED                                                                              [ 67%]
+tests/test_validation.py::test_missing_tenant_header_is_400 PASSED                                                                                [ 70%]
+tests/test_validation.py::test_malformed_tenant_id_is_400_not_500 PASSED                                                                          [ 72%]
+tests/test_validation.py::test_unknown_tenant_is_404 PASSED                                                                                       [ 75%]
+tests/test_validation.py::test_cached_greater_than_input_is_422_and_stores_nothing PASSED                                                         [ 77%]
+tests/test_validation.py::test_zero_output_tokens_is_422 PASSED                                                                                   [ 80%]
+tests/test_webhooks.py::test_forged_signature_is_400_and_changes_nothing PASSED                                                                   [ 82%]
+tests/test_webhooks.py::test_missing_signature_is_400 PASSED                                                                                      [ 85%]
+tests/test_webhooks.py::test_checkout_completed_upgrades_free_to_pro PASSED                                                                       [ 87%]
+tests/test_webhooks.py::test_same_event_twice_is_processed_once PASSED                                                                            [ 90%]
+tests/test_webhooks.py::test_subscription_deleted_returns_tenant_to_free PASSED                                                                   [ 92%]
+tests/test_webhooks.py::test_late_updated_event_cannot_resurrect_pro PASSED                                                                       [ 95%]
+tests/test_webhooks.py::test_subscription_past_due_blocks_generate_with_402 PASSED                                                                [ 97%]
+tests/test_webhooks.py::test_unhandled_event_type_is_ignored_and_not_claimed PASSED                                                               [100%]
+
+============================================================ 40 passed, 1 warning in 3.46s =============================================================
+```
+
+Mutation check: breaking the code makes the tests fail.
+```
+=========================================== short test summary info =========================================== 
+FAILED tests/test_quota.py::test_api_call_boundary_5_ok_6th_rejected - AssertionError: assert 429 == 200
+FAILED tests/test_quota.py::test_token_boundary_exactly_at_limit_is_allowed - AssertionError: assert 429 == 200
+FAILED tests/test_quota.py::test_cached_tokens_are_not_double_counted_in_quota - assert 429 == 200
+3 failed, 5 passed, 1 warning in 1.18s
+
+=========================================== short test summary info ===========================================
+FAILED tests/test_pricing.py::test_worked_example_from_design_doc - assert 15000 == 19000
+FAILED tests/test_pricing.py::test_month_totals_price_to_19009 - assert 15009 == 19009
+FAILED tests/test_pricing.py::test_summing_first_differs_from_pricing_each_event - assert 15008 == 19008
+FAILED tests/test_pricing.py::test_reasoning_is_billed_as_output - assert 0 == 4000
+4 failed, 6 passed, 1 warning in 0.22s
+```

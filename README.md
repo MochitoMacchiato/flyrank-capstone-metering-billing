@@ -169,6 +169,16 @@ To upgrade a tenant, `POST /checkout` returns a `checkout_url`. Open it, pay wit
 curl.exe -s -X POST http://localhost:8000/checkout -H "X-Tenant-Id: 00000000-0000-0000-0000-000000000003"
 ```
 
+## Tests
+
+`pytest` runs the suite. It needs the Docker database running and a `.env` (it creates and migrates a separate `metering_test` database, so demo data is never touched). Pricing tests need no database.
+
+```powershell
+pytest -v
+```
+
+Covered: pricing totals and rounding, idempotent metering (including six concurrent requests with one key), quota boundaries and 429/402 responses, input validation, webhook signature checks and duplicate/out-of-order events, and the cost rollup in `GET /usage`.
+
 ## Evidence
 
 `EVIDENCE.md` holds one pasted proof per requirement: idempotency, quota boundary, 402/429, Checkout and webhook sync, forged and replayed webhooks, and cost totals. `BUILDLOG.md` records where AI helped and where it was wrong. `docs/design.md` is the design document.
@@ -192,3 +202,5 @@ python -m scripts.replay_event evt_<id> --times 2
 - Stripe test mode only. Live mode is never used.
 - Validation errors from FastAPI use its default 422 shape, while application errors use `{"error", "message"}`.
 - No invoicing, proration or overage billing (explicit non-goals).
+- Webhook tests sign events with a made-up test secret and hand-built payloads. They do not use real Stripe-generated events (that is what the Probe 3 evidence shows).
+- Not covered by automated tests: the claim rollback when a webhook handler raises, and the real Stripe Checkout flow.

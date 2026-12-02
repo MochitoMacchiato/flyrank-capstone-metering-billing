@@ -25,6 +25,7 @@ own repo and database.
 - Writing `scripts/replay_event.py`, which re-signs a real Stripe event locally so I could prove replay dedup (the Stripe CLI can't re-deliver to a listener).
 - Giving the exact PowerShell commands to capture Probe 3 and 4 evidence.
 - Drafting README.md and capstone.yaml from the design doc and the repo's real commands. I checked every command against what I had already run, and replaced the repo URL with mine.
+- Drafting the pytest suite (pricing, idempotency incl. a concurrent same-key test, quota boundaries, validation, webhook dedup, cost rollup) and the separate test-database fixture.
 
 ## Where AI was wrong, or I had to fix things
 - **Bash commands on Windows.** The first setup steps used `touch`, `&&` and `source`,
@@ -318,6 +319,11 @@ own repo and database.
 - The README is the entry point for a stranger: what it does, the diagram, the plan and pricing tables, the run steps, and an honest limitations list. `capstone.yaml` is the machine-readable version: how to run, seed, and which endpoints to probe.
 - `run:` waits for the database healthcheck (`docker compose up -d --wait`) before migrating, so a clean machine doesn't race the database.
 - Interview line: "I documented the system so a stranger can run it from a clean clone, and kept the limitations list honest, because that is what a reviewer trusts."
+
+### `tests/`
+- Tests run against a separate `metering_test` database: `conftest.py` swaps the database name in `settings` before `app.db` is imported, creates the database, applies the Alembic migrations, and truncates + reseeds before each DB test. A guard refuses to truncate any database not ending in `_test`.
+- Pricing tests are pure and need no database. Webhook tests sign hand-built events with a fake secret, so they run offline.
+- Interview line: "I tested the money paths directly: boundary values, a concurrent retry with one idempotency key, and duplicate and out-of-order webhooks, against a real Postgres, and I checked the tests fail when I break the code."
 
 ## Status
 - Schema, migrations, seed, idempotent metering, quota enforcement, Probes 1 and 2.
