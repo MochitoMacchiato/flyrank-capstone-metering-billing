@@ -74,6 +74,11 @@ ai_tokens rows are backfilled with output_tokens = quantity.
   already linked by stripe_subscription_id, so a late event cannot resurrect Pro.
 - subscription.deleted returns the tenant to the Free plan with status active
   (Free limits, re-subscribing possible).
+- A reconciliation script (scripts/reconcile.py) compares each linked subscription's status
+  with Stripe's. It is read-only and reports only. Transient Stripe errors are retried with
+  exponential backoff (3 attempts); on final failure it logs an ERROR and exits non-zero (2)
+  as the alert. Mismatches exit 1. It runs on demand or from an external scheduler, not inside
+  the API process.
 
 ## Pricing rules (simulated prices, pinned in config)
 All prices are integer micro-USD. Token prices are per 1,000,000 tokens.

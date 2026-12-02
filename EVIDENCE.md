@@ -570,3 +570,79 @@ FAILED tests/test_pricing.py::test_summing_first_differs_from_pricing_each_event
 FAILED tests/test_pricing.py::test_reasoning_is_billed_as_output - assert 0 == 4000
 4 failed, 6 passed, 1 warning in 0.22s
 ```
+
+## 10. Reconciliation job (shared requirement: background job with retries and failure alert)
+
+Tests (retry with backoff, no retry on non-transient errors, mismatch detection, read-only):
+```
+pytest tests\test_reconcile.py -v
+
+================================================ test session starts ================================================
+configfile: pytest.ini
+plugins: anyio-4.16.0
+collected 9 items                                                                                                                                       
+
+tests/test_reconcile.py::test_retry_recovers_after_transient_failures PASSED                                                                      [ 11%]
+tests/test_reconcile.py::test_retry_gives_up_after_the_last_attempt PASSED                                                                        [ 22%]
+tests/test_reconcile.py::test_non_retryable_error_is_not_retried PASSED                                                                           [ 33%]
+tests/test_reconcile.py::test_in_sync_subscription_has_no_mismatch PASSED                                                                         [ 44%]
+tests/test_reconcile.py::test_missed_cancellation_is_reported PASSED                                                                              [ 55%]
+tests/test_reconcile.py::test_subscription_missing_at_stripe_is_reported PASSED                                                                   [ 66%]
+tests/test_reconcile.py::test_unreachable_stripe_is_an_error_not_a_mismatch PASSED                                                                [ 77%]
+tests/test_reconcile.py::test_one_failure_does_not_stop_the_other_checks PASSED                                                                   [ 88%]
+tests/test_reconcile.py::test_reconcile_never_changes_the_database PASSED                                                                         [100%]
+
+================================================ 9 passed, 1 warning in 0.58s ================================================
+```
+
+Run against the real Stripe sandbox, in sync:
+```
+python -m scripts.reconcile
+echo "exit code: $LASTEXITCODE"
+
+INFO stripe: message='Request to Stripe api' method=get url=https://api.stripe.com/v1/subscriptions/sub_1UhqZfQbkMQBVsnAB0kxWwou
+INFO stripe: message='Stripe API response' path=https://api.stripe.com/v1/subscriptions/sub_1UhqZfQbkMQBVsnAB0kxWwou response_code=200
+checked 1 subscription(s)
+OK: all subscriptions match Stripe
+
+exit code: 0
+```
+
+Forced mismatch (status set to past_due in the database, then restored):
+```
+docker compose exec db psql -U metering -d metering -c "UPDATE subscriptions SET status = 'past_due' WHERE tenant_id = '00000000-0000-0000-0000-000000000001';"
+
+python -m scripts.reconcile
+
+INFO stripe: message='Request to Stripe api' method=get url=https://api.stripe.com/v1/subscriptions/sub_1UhqZfQbkMQBVsnAB0kxWwou
+INFO stripe: message='Stripe API response' path=https://api.stripe.com/v1/subscriptions/sub_1UhqZfQbkMQBVsnAB0kxWwou response_code=200
+checked 1 subscription(s)
+MISMATCH tenant=00000000-0000-0000-0000-000000000001 sub=sub_1UhqZfQbkMQBVsnAB0kxWwou db_status=past_due stripe_status=active
+ERROR reconcile: MISMATCH: 1 subscription(s) differ from Stripe
+
+echo "exit code: $LASTEXITCODE"
+
+exit code: 1
+```
+
+Failure alert with an invalid key (not retried; exit code 2):
+```
+$env:STRIPE_API_KEY = "sk_test_not_a_real_key"
+
+ python -m scripts.reconcile
+
+INFO stripe: message='Request to Stripe api' method=get url=https://api.stripe.com/v1/subscriptions/sub_1UhqZfQbkMQBVsnAB0kxWwou
+INFO stripe: message='Stripe API response' path=https://api.stripe.com/v1/subscriptions/sub_1UhqZfQbkMQBVsnAB0kxWwou response_code=401
+INFO stripe: error_code=None error_message='Invalid API Key provided: sk_test_**********_key' error_param=None error_type=invalid_request_error message='Stripe v1 API error received'
+ERROR app.services.reconcile_service: Could not check sub_1UhqZfQbkMQBVsnAB0kxWwou after retries: AuthenticationError
+checked 1 subscription(s)
+ERROR could not check sub=sub_1UhqZfQbkMQBVsnAB0kxWwou: AuthenticationError
+ERROR reconcile: FAILED: 1 subscription(s) could not be checked
+
+echo "exit code: $LASTEXITCODE"
+
+exit code: 2
+```
+
+Note: the retry-with-backoff path is demonstrated by the unit tests (injected failures and a
+recorded sleep schedule `[1.0, 2.0]`), not against live Stripe.

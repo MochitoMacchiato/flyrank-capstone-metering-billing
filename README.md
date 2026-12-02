@@ -179,6 +179,16 @@ pytest -v
 
 Covered: pricing totals and rounding, idempotent metering (including six concurrent requests with one key), quota boundaries and 429/402 responses, input validation, webhook signature checks and duplicate/out-of-order events, and the cost rollup in `GET /usage`.
 
+## Reconciliation job
+
+`scripts/reconcile.py` compares each subscription linked to Stripe with Stripe's current status. It only reads and reports, so it can catch a missed webhook but does not repair it. Transient Stripe errors are retried with exponential backoff (3 attempts); a final failure logs an `ERROR` and exits with code 2, which is the alert for whatever scheduler runs it.
+
+```powershell
+python -m scripts.reconcile
+```
+
+Exit codes: `0` all match, `1` mismatches found, `2` Stripe unreachable or not configured. It is a script to run on demand or from Task Scheduler/cron, not a running worker, and nothing schedules it in this repo.
+
 ## Evidence
 
 `EVIDENCE.md` holds one pasted proof per requirement: idempotency, quota boundary, 402/429, Checkout and webhook sync, forged and replayed webhooks, and cost totals. `BUILDLOG.md` records where AI helped and where it was wrong. `docs/design.md` is the design document.
@@ -204,3 +214,5 @@ python -m scripts.replay_event evt_<id> --times 2
 - No invoicing, proration or overage billing (explicit non-goals).
 - Webhook tests sign events with a made-up test secret and hand-built payloads. They do not use real Stripe-generated events (that is what the Probe 3 evidence shows).
 - Not covered by automated tests: the claim rollback when a webhook handler raises, and the real Stripe Checkout flow.
+- The reconciliation job is a script, not a managed background worker: nothing in this repo schedules it, and the "alert" is an ERROR log line plus a non-zero exit code (no email or chat notification).
+- The reconciliation job reports mismatches but does not fix them.

@@ -37,6 +37,16 @@ def get_subscription_by_stripe_id(db: Session, stripe_subscription_id: str) -> S
     return db.scalar(stmt)
 
 
+def list_linked_subscriptions(db: Session) -> list[Subscription]:
+    """Every subscription we believe is live at Stripe (has a stripe_subscription_id)."""
+    stmt = (
+        select(Subscription)
+        .where(Subscription.stripe_subscription_id.is_not(None))
+        .order_by(Subscription.id)
+    )
+    return list(db.scalars(stmt))
+
+
 def create_subscription(db: Session, tenant_id: uuid.UUID, **fields) -> Subscription:
     _check_fields(fields)
     subscription = Subscription(tenant_id=tenant_id, **fields)

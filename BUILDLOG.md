@@ -26,6 +26,7 @@ own repo and database.
 - Giving the exact PowerShell commands to capture Probe 3 and 4 evidence.
 - Drafting README.md and capstone.yaml from the design doc and the repo's real commands. I checked every command against what I had already run, and replaced the repo URL with mine.
 - Drafting the pytest suite (pricing, idempotency incl. a concurrent same-key test, quota boundaries, validation, webhook dedup, cost rollup) and the separate test-database fixture.
+- Drafting the reconciliation job (read-only Stripe vs database comparison with retry/backoff and exit codes) and its tests, and explaining why only transient errors are retried.
 
 ## Where AI was wrong, or I had to fix things
 - **Bash commands on Windows.** The first setup steps used `touch`, `&&` and `source`,
@@ -324,6 +325,11 @@ own repo and database.
 - Tests run against a separate `metering_test` database: `conftest.py` swaps the database name in `settings` before `app.db` is imported, creates the database, applies the Alembic migrations, and truncates + reseeds before each DB test. A guard refuses to truncate any database not ending in `_test`.
 - Pricing tests are pure and need no database. Webhook tests sign hand-built events with a fake secret, so they run offline.
 - Interview line: "I tested the money paths directly: boundary values, a concurrent retry with one idempotency key, and duplicate and out-of-order webhooks, against a real Postgres, and I checked the tests fail when I break the code."
+
+### Reconciliation job (`scripts/reconcile.py`, `app/services/reconcile_service.py`)
+- A read-only script that compares each linked subscription's status with Stripe's. Transient errors (connection, rate limit, 5xx) are retried with exponential backoff; authentication and bad-request errors are not. A final failure logs an ERROR and exits 2; mismatches exit 1.
+- It is on-demand/schedulable, not a worker, and it reports but does not repair, because an automatic fix could itself be the bug.
+- Interview line: "I added a read-only reconciliation script that catches missed webhooks, retries transient Stripe errors with backoff, and signals failure through its exit code, so a scheduler can alert on it."
 
 ## Status
 - Schema, migrations, seed, idempotent metering, quota enforcement, Probes 1 and 2.
