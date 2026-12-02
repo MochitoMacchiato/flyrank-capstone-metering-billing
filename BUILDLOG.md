@@ -332,5 +332,5 @@ own repo and database.
 - Interview line: "I added a read-only reconciliation script that catches missed webhooks, retries transient Stripe errors with backoff, and signals failure through its exit code, so a scheduler can alert on it."
 
 ## Status
-- Schema, migrations, seed, idempotent metering, quota enforcement, Probes 1 and 2.
-- Stripe Checkout, verified and deduplicated webhooks, minimal GET /usage, Probes 3 and 4.
+All Section 6 requirements are done with pasted proof in EVIDENCE.md (rows 1-10), plus an automated pytest suite and a read-only Stripe reconciliation script. Acceptance probes 1-5 re-checked on Day 3.
+Known gaps: no user authentication; the reconciliation job is a script (not a scheduled worker) and reports only; webhook replay is signed locally; see README "Limitations".
