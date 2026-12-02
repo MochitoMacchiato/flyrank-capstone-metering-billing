@@ -190,7 +190,7 @@ Checkout session created:
 ```
 curl.exe -s -X POST http://localhost:8000/checkout -H "X-Tenant-Id: 00000000-0000-0000-0000-000000000001"
 
-{"https://checkout.stripe.com/g/pay/cs_test...","session_id":"cs_test_a0B0vhokCasBLlQaSaFoI77LZuWPPIgdYNJBlbTVuVSPHQM0k7bTidK4Mb"}
+{"checkout_url":"https://checkout.stripe.com/g/pay/cs_test...","session_id":"cs_test_a0B0vhokCasBLlQaSaFoI77LZuWPPIgdYNJBlbTVuVSPHQM0k7bTidK4Mb"}
 ```
 
 Paid on the Stripe-hosted page with the test card; the browser landed on the
@@ -245,6 +245,7 @@ Forged signature:
 curl.exe -s -i -X POST http://localhost:8000/webhooks/stripe -H "Content-Type: application/json" -H "Stripe-Signature: t=1,v1=forged" --data "{}"
 
 Header:
+HTTP/1.1 400 Bad Request
 date: Tue, 01 Dec 2026 12:38:08 GMT
 server: uvicorn
 content-length: 80

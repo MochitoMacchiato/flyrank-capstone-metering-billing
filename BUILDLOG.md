@@ -52,6 +52,7 @@ own repo and database.
 - **Placeholder command.** The Stripe CLI example used `prod_XXXXXXXX` as a stand-in product id. I ran it as written and got "No such product". I created the product first and used its real `prod_...` id.
 - **Key and price from different Stripe accounts.** `Price.retrieve` failed with "No such price". The `sk_test_` key in `.env` belonged to a different account than the CLI that created the price. I compared account ids with `stripe.Account.retrieve()` and replaced the key with the one from the sandbox I currently have open in tab.
 - **AI design revised.** The plan said I could find tenants through metadata so webhook events could arrive in any order. That would let a late `customer.subscription.updated` bring Pro back after a delete. I changed it so only `checkout.session.completed` links and upgrades a tenant, and `updated`/`deleted` only touch subscriptions already linked by `stripe_subscription_id`. `docs/design.md` said 402 covered `canceled`, so I updated it: `deleted` now returns the tenant to Free.
+- **Stale design doc.** After the 402/`deleted` change, BUILDLOG said `docs/design.md` was updated, but its Decisions bullet still said 402 covered `canceled`.
 
 ## Notes by part
 
@@ -97,7 +98,8 @@ own repo and database.
   health check queries the database to prove the stack is reachable, not just the process."
 
 ### `app/models.py`
-- Four tables as Python classes: `Plan`, `Tenant`, `Subscription`, `UsageEvent`, with
+- Five tables as Python classes: `Plan`, `Tenant`, `Subscription`, `UsageEvent`, and
+  `Processed Event`, with`
   the constraints that protect the billing logic.
 - Q: What goes wrong with "check first, then insert" and no `UniqueConstraint`? A: Two
   concurrent retries can both pass the check before either inserts, so both insert and the
@@ -250,7 +252,7 @@ own repo and database.
 - A table whose primary key is the Stripe event id. Inserting an id that already exists is
   a no-op, so the database enforces "each event once", like `uq_usage_idempotency` does for
   usage events. I added it as a new migration.
-- Q: Why a new migration? A: Databases are already at the the initial revision, so history stays
+- Q: Why a new migration? A: Databases are already at the initial revision, so history stays
   fixed and changes go on top.
 - Interview line: "Webhook dedup is a primary-key insert in the same transaction as the
   state change, so duplicates are no-ops and a failed handler rolls the claim back."

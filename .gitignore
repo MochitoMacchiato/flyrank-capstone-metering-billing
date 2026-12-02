@@ -3,4 +3,5 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-*.json
+body.json
+body20.json
