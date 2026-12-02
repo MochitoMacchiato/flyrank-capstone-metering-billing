@@ -53,6 +53,7 @@ own repo and database.
 - **Key and price from different Stripe accounts.** `Price.retrieve` failed with "No such price". The `sk_test_` key in `.env` belonged to a different account than the CLI that created the price. I compared account ids with `stripe.Account.retrieve()` and replaced the key with the one from the sandbox I currently have open in tab.
 - **AI design revised.** The plan said I could find tenants through metadata so webhook events could arrive in any order. That would let a late `customer.subscription.updated` bring Pro back after a delete. I changed it so only `checkout.session.completed` links and upgrades a tenant, and `updated`/`deleted` only touch subscriptions already linked by `stripe_subscription_id`. `docs/design.md` said 402 covered `canceled`, so I updated it: `deleted` now returns the tenant to Free.
 - **Stale design doc.** After the 402/`deleted` change, BUILDLOG said `docs/design.md` was updated, but its Decisions bullet still said 402 covered `canceled`.
+- **Cost design revised three times.** The AI first suggested a JSONB `token_breakdown`, then three nullable columns, and finally four `NOT NULL DEFAULT 0` columns (including `output_tokens`) so the rollup is a plain SUM and the breakdown is never derived from `quantity`.
 
 ## Notes by part
 
@@ -295,6 +296,22 @@ own repo and database.
   re-delivery, because the Stripe CLI can't resend to a listener.
 - Interview line: "I proved webhook idempotency by replaying a signed real event and
   showing the first delivery is processed and every replay is a no-op."
+
+### `app/config.py` (Pricing) and `app/services/pricing_service.py`
+- Prices are a frozen dataclass of integer micro-USD pinned in code. The calculator is a pure
+  function: fresh = input - cached, cached tokens at the cheaper rate, reasoning priced with the
+  output rate (there is no separate reasoning price to get wrong), one integer division rounding
+  half up.
+- Why sum before pricing: pricing each event rounds each one and drifts; summing the month's token
+  counts first rounds once.
+- Interview line: "Cost is computed from integer token counts summed over the month and priced
+  once, so there are no floats and no per-event rounding drift."
+
+### Token breakdown migration
+- Four NOT NULL DEFAULT 0 columns on `usage_events`, backfilled so old ai_tokens rows count as
+  output, plus CHECKs (cached <= input, non-negative). `quantity` stays the total for quotas.
+- The idempotency fingerprint uses `exclude_defaults=True`, so keys stored before the token fields
+  existed still replay instead of returning 422.
 
 
 ## Status

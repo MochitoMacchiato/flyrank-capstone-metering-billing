@@ -37,7 +37,8 @@ ai_tokens rows are backfilled with output_tokens = quantity.
 - POST /generate  (headers: X-Tenant-Id, Idempotency-Key; body: prompt,
   simulated_output_tokens, and optional input_tokens, cached_input_tokens,
   reasoning_tokens, all default 0)
-- GET  /usage     (used, limit and cost per usage type, plan, status, period)
+- GET  /usage     (used and limit per usage type, month token breakdown, cost in 
+  micro-USD, plan, status, period)
 - POST /checkout
 - POST /webhooks/stripe
 

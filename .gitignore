@@ -5,3 +5,4 @@ __pycache__/
 .pytest_cache/
 body.json
 body20.json
+cost-*.json

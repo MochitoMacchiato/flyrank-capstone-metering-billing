@@ -10,9 +10,9 @@ seed IDs in `scripts/seed.py` (…0001 free, …0002 pro, …0003 tiny: 5 calls 
 | 1 | One usage event under retries (Probe 1) | Done | Section 1 |
 | 2 | Over-limit requests rejected (Probe 2) | Done | Section 2 |
 | 3 | 429 / 402 with a clear message | Done | Sections 2 and 3 |
-| 4 | Monthly usage rolls up into cost | Day 3 | pending |
-| 5 | AI token pricing rules (Probe 5) | Day 3 | pending |
-| 6 | Pricing constants pinned in config | Day 3 | pending |
+| 4 | Monthly usage rolls up into cost | Day 3 | Done | Section 7 |
+| 5 | AI token pricing rules (Probe 5) | Day 3 | Done | Section 7 |
+| 6 | Pricing constants pinned in config | Day 3 | Done | Section 7 |
 | 7 | Stripe Checkout end to end (Probe 3) | Done | Section 5 |
 | 8 | Webhook signature + dedup (Probe 4) | Done | Section 6 |
 | 9 | Data model, migrations, tenant isolation | Done | Sections 4 and 6 |
@@ -350,3 +350,132 @@ Body:
 Shows: signatures are verified against the raw body before anything else, a
 forged or unsigned request stores nothing, and the primary key on
 `processed_events.id` makes a replayed event a no-op.
+
+## 7. Cost rollup and token pricing (Probe 5)
+
+Pinned prices (`app/config.py`, integer micro-USD, token prices per 1M tokens):
+```
+  app\config.py:22:class Pricing:
+  app\config.py:23:    """Simulated prices, pinned in code (not env) so they cannot drift per machine.
+  app\config.py:24:    All integer micro-USD (1 USD = 1_000_000). Token prices are per 1M tokens."""
+  app\config.py:25:
+  app\config.py:26:    api_call: int = 2_000                 # $0.002 per call
+  app\config.py:27:    fresh_input_per_m: int = 1_000_000    # $1.00 per 1M fresh input tokens
+  app\config.py:28:    cached_input_per_m: int = 250_000     # $0.25 per 1M cached input tokens
+  app\config.py:29:    output_per_m: int = 4_000_000         # $4.00 per 1M output tokens (reasoning uses this too)
+  app\config.py:30:    tokens_per_unit: int = 1_000_000
+```
+
+Rules: cached tokens are a subset of input (fresh = input - cached), reasoning is
+billed at the output rate, and token counts are summed over the month and priced
+once with a single integer division that rounds half up.
+
+Calculator check, run before any database work:
+```
+19000
+4
+19009
+```
+
+Hand calculation (tenant `…0002`, Pro, baseline zero usage):
+- A: input 10,000 (4,000 cached), output 2,000, reasoning 1,000.
+  fresh 6,000 x 1,000,000 + cached 4,000 x 250,000 + 3,000 x 4,000,000 = 19,000,000,000
+  -> 19,000 micro-USD.
+- B and C: input 1 (1 cached), output 1 each.
+- Totals: input 10,002, cached 4,002, output 2,002, reasoning 1,000, fresh 6,000.
+  6,000,000,000 + 1,000,500,000 + 12,008,000,000 = 19,008,500,000; + 500,000 = 19,009,000,000
+  -> 19,009 micro-USD. API calls: 3 x 2,000 = 6,000. Total 25,009 micro-USD.
+- Pricing each event separately would give 19,000 + 4 + 4 = 19,008, so summing
+  first removes the rounding drift.
+
+Baseline `GET /usage` before the requests:
+```
+Header:
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 01:41:06 GMT
+server: uvicorn
+content-length: 420
+content-type: application/json
+
+{"tenant_id":"00000000-0000-0000-0000-000000000002","plan":"pro","status":"active","period_start":"2026-12-01T00:00:00Z","period_end":"2027-01-01T00:00:00Z","usage":{"api_calls":{"used":0,"limit":50000},"ai_tokens":{"used":0,"limit":5000000}},"token_breakdown":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0,"reasoning_tokens":0},"cost":{"api_calls_micro_usd":0,"ai_tokens_micro_usd":0,"total_micro_usd":0}}
+```
+Requests A, B, C (respectively):
+```
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 01:41:54 GMT
+server: uvicorn
+content-length: 171
+content-type: application/json
+
+{"tenant_id":"00000000-0000-0000-0000-000000000002","idempotency_key":"cost-a","output":"Simulated response to: pricing proof A","usage":{"api_calls":1,"ai_tokens":13000}}
+
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 01:41:54 GMT
+server: uvicorn
+content-length: 167
+content-type: application/json
+
+{"tenant_id":"00000000-0000-0000-0000-000000000002","idempotency_key":"cost-b","output":"Simulated response to: pricing proof B","usage":{"api_calls":1,"ai_tokens":2}}
+
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 01:41:54 GMT
+server: uvicorn
+content-length: 167
+content-type: application/json
+
+{"tenant_id":"00000000-0000-0000-0000-000000000002","idempotency_key":"cost-c","output":"Simulated response to: pricing proof C","usage":{"api_calls":1,"ai_tokens":2}}
+```
+
+`GET /usage` after (matches the hand calculation):
+```
+Header:
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 01:42:10 GMT
+server: uvicorn
+content-length: 448
+content-type: application/json
+
+Body:
+{"tenant_id":"00000000-0000-0000-0000-000000000002","plan":"pro","status":"active","period_start":"2026-12-01T00:00:00Z","period_end":"2027-01-01T00:00:00Z","usage":{"api_calls":{"used":3,"limit":50000},"ai_tokens":{"used":13004,"limit":5000000}},"token_breakdown":{"input_tokens":10002,"cached_input_tokens":4002,"output_tokens":2002,"reasoning_tokens":1000},"cost":{"api_calls_micro_usd":6000,"ai_tokens_micro_usd":19009,"total_micro_usd":25009}}
+```
+
+A retried request costs nothing extra:
+```
+Header:
+HTTP/1.1 200 OK
+date: Wed, 02 Dec 2026 01:43:25 GMT
+server: uvicorn
+content-length: 171
+content-type: application/json
+idempotent-replay: true
+
+Body:
+{"tenant_id":"00000000-0000-0000-0000-000000000002","idempotency_key":"cost-a","output":"Simulated response to: pricing proof A","usage":{"api_calls":1,"ai_tokens":13000}}{"tenant_id":"00000000-0000-0000-0000-000000000002","plan":"pro","status":"active","period_start":"2026-12-01T00:00:00Z","period_end":"2027-01-01T00:00:00Z","usage":{"api_calls":{"used":3,"limit":50000},"ai_tokens":{"used":13004,"limit":5000000}},"token_breakdown":{"input_tokens":10002,"cached_input_tokens":4002,"output_tokens":2002,"reasoning_tokens":1000},"cost":{"api_calls_micro_usd":6000,"ai_tokens_micro_usd":19009,"total_micro_usd":25009}}
+```
+
+Cached greater than input is rejected, nothing stored:
+```
+HTTP/1.1 422 Unprocessable Content
+date: Wed, 02 Dec 2026 01:43:37 GMT
+server: uvicorn
+content-length: 231
+content-type: application/json
+
+{"detail":[{"type":"value_error","loc":["body"],"msg":"Value error, cached_input_tokens cannot exceed input_tokens","input":{"prompt":"bad","simulated_output_tokens":1,"input_tokens":3,"cached_input_tokens":5},"ctx":{"error":{}}}]}
+```
+
+Stored rows:
+```
+ usage_type | quantity | input_tokens | cached_input_tokens | output_tokens | reasoning_tokens | idempotency_key 
+------------+----------+--------------+---------------------+---------------+------------------+-----------------
+ api_calls  |        1 |            0 |                   0 |             0 |                0 | cost-a
+ ai_tokens  |    13000 |        10000 |                4000 |          2000 |             1000 | cost-a
+ api_calls  |        1 |            0 |                   0 |             0 |                0 | cost-b
+ ai_tokens  |        2 |            1 |                   1 |             1 |                0 | cost-b
+ api_calls  |        1 |            0 |                   0 |             0 |                0 | cost-c
+ ai_tokens  |        2 |            1 |                   1 |             1 |                0 | cost-c
+(6 rows)
+```
+
+Shows: the cached-input and reasoning-token rules produce exactly the hand-computed
+totals, `GET /usage` reports them, and a replay does not change the cost.

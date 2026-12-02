@@ -12,7 +12,7 @@ from app.services import quota_service
 
 
 def _fingerprint(payload: GenerateRequest) -> str:
-    raw = json.dumps(payload.model_dump(), sort_keys=True)
+    raw = json.dumps(payload.model_dump(exclude_defaults=True), sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -32,7 +32,7 @@ def record_generate(
 ) -> tuple[dict, bool]:
     """Meter one /generate call. Returns (response, was_replayed)."""
     fingerprint = _fingerprint(payload)
-    tokens = payload.simulated_output_tokens
+    tokens = payload.input_tokens + payload.simulated_output_tokens + payload.reasoning_tokens
 
     tenant = usage_repo.get_tenant_for_update(db, tenant_id)
     if tenant is None:
@@ -63,6 +63,16 @@ def record_generate(
         existing = usage_repo.get_event(db, tenant_id, key, API_CALLS)
         return _replay(existing, fingerprint), True
 
-    usage_repo.insert_event(db, tenant_id, AI_TOKENS, tokens, key)
+    usage_repo.insert_event(
+        db,
+        tenant_id,
+        AI_TOKENS,
+        tokens,
+        key,
+        input_tokens=payload.input_tokens,
+        cached_input_tokens=payload.cached_input_tokens,
+        output_tokens=payload.simulated_output_tokens,
+        reasoning_tokens=payload.reasoning_tokens,
+    )
     db.commit()
     return response, False

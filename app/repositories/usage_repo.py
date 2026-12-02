@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from app.constants import AI_TOKENS
 from app.models import Plan, Subscription, Tenant, UsageEvent
 
 
@@ -30,6 +31,11 @@ def insert_event(
     quantity: int,
     key: str,
     snapshot: dict | None = None,
+    *,
+    input_tokens: int = 0,
+    cached_input_tokens: int = 0,
+    output_tokens: int = 0,
+    reasoning_tokens: int = 0,
 ) -> int | None:
     """Insert one usage event. Returns its id, or None if this key already exists."""
     stmt = (
@@ -38,6 +44,10 @@ def insert_event(
             tenant_id=tenant_id,
             usage_type=usage_type,
             quantity=quantity,
+            input_tokens=input_tokens,
+            cached_input_tokens=cached_input_tokens,
+            output_tokens=output_tokens,
+            reasoning_tokens=reasoning_tokens,
             idempotency_key=key,
             response_snapshot=snapshot,
         )
@@ -63,3 +73,24 @@ def sum_usage(db: Session, tenant_id: uuid.UUID, usage_type: str, since: datetim
         UsageEvent.created_at >= since,
     )
     return int(db.scalar(stmt))
+
+
+def sum_token_breakdown(db: Session, tenant_id: uuid.UUID, since: datetime) -> dict[str, int]:
+    """Month-to-date token counts per category (ai_tokens events only)."""
+    stmt = select(
+        func.coalesce(func.sum(UsageEvent.input_tokens), 0),
+        func.coalesce(func.sum(UsageEvent.cached_input_tokens), 0),
+        func.coalesce(func.sum(UsageEvent.output_tokens), 0),
+        func.coalesce(func.sum(UsageEvent.reasoning_tokens), 0),
+    ).where(
+        UsageEvent.tenant_id == tenant_id,
+        UsageEvent.usage_type == AI_TOKENS,
+        UsageEvent.created_at >= since,
+    )
+    row = db.execute(stmt).one()
+    return {
+        "input_tokens": int(row[0]),
+        "cached_input_tokens": int(row[1]),
+        "output_tokens": int(row[2]),
+        "reasoning_tokens": int(row[3]),
+    }
