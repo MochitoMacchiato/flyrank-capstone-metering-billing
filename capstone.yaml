@@ -1,0 +1,28 @@
+# Prerequisites: Docker running, a filled-in .env (copy .env.example), the Python deps installed.
+
+run: docker compose up -d --wait; alembic upgrade head; uvicorn app.main:app --host 0.0.0.0 --port 8000
+seed: python -m scripts.seed
+base_url: http://localhost:8000
+
+endpoints:
+  - method: GET
+    path: /health
+  - method: POST
+    path: /generate
+    headers:
+      X-Tenant-Id: "00000000-0000-0000-0000-000000000003"
+      Idempotency-Key: "<unique per request>"
+    body:
+      prompt: "hello"
+      simulated_output_tokens: 20
+  - method: GET
+    path: /usage
+    headers:
+      X-Tenant-Id: "00000000-0000-0000-0000-000000000003"
+  - method: POST
+    path: /checkout
+    headers:
+      X-Tenant-Id: "00000000-0000-0000-0000-000000000001"
+  - method: POST
+    path: /webhooks/stripe
+    note: "Stripe-signed events only. A bad or missing Stripe-Signature returns 400."

@@ -10,13 +10,13 @@ seed IDs in `scripts/seed.py` (…0001 free, …0002 pro, …0003 tiny: 5 calls 
 | 1 | One usage event under retries (Probe 1) | Done | Section 1 |
 | 2 | Over-limit requests rejected (Probe 2) | Done | Section 2 |
 | 3 | 429 / 402 with a clear message | Done | Sections 2 and 3 |
-| 4 | Monthly usage rolls up into cost | Day 3 | Done | Section 7 |
-| 5 | AI token pricing rules (Probe 5) | Day 3 | Done | Section 7 |
-| 6 | Pricing constants pinned in config | Day 3 | Done | Section 7 |
+| 4 | Monthly usage rolls up into cost | Done | Section 7 |
+| 5 | AI token pricing rules (Probe 5) | Done | Section 7 |
+| 6 | Pricing constants pinned in config | Done | Section 7 |
 | 7 | Stripe Checkout end to end (Probe 3) | Done | Section 5 |
 | 8 | Webhook signature + dedup (Probe 4) | Done | Section 6 |
 | 9 | Data model, migrations, tenant isolation | Done | Sections 4 and 6 |
-| 10 | README + diagram + required files | Day 3 | pending |
+| 10 | README + diagram + required files | Done | Section 8 |
 
 ## 1. Metering is idempotent (Probe 1)
 
@@ -479,3 +479,22 @@ Stored rows:
 
 Shows: the cached-input and reasoning-token rules produce exactly the hand-computed
 totals, `GET /usage` reports them, and a replay does not change the cost.
+
+## 8. README, diagram and required files
+
+The Section 10 required files are tracked in git:
+```
+git ls-files README.md capstone.yaml EVIDENCE.md BUILDLOG.md .env.example docs/design.md
+
+.env.example
+BUILDLOG.md
+EVIDENCE.md
+README.md
+capstone.yaml
+docs/design.md
+```
+
+`README.md` has the system description, an ASCII architecture diagram, the plan and pricing
+tables, exact setup steps (`docker compose up -d`, `alembic upgrade head`,
+`python -m scripts.seed`, `uvicorn`, `stripe listen`), seeded tenants, and a limitations
+section. `capstone.yaml` has `run`, `seed`, `base_url` and the endpoints to probe.

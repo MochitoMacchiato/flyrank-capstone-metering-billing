@@ -24,6 +24,7 @@ own repo and database.
 - Scaffolding the Stripe Checkout endpoint, the verified webhook handler, `processed_events` dedup and `GET /usage`, then explaining each file in the same six-part format.
 - Writing `scripts/replay_event.py`, which re-signs a real Stripe event locally so I could prove replay dedup (the Stripe CLI can't re-deliver to a listener).
 - Giving the exact PowerShell commands to capture Probe 3 and 4 evidence.
+- Drafting README.md and capstone.yaml from the design doc and the repo's real commands. I checked every command against what I had already run, and replaced the repo URL with mine.
 
 ## Where AI was wrong, or I had to fix things
 - **Bash commands on Windows.** The first setup steps used `touch`, `&&` and `source`,
@@ -313,6 +314,10 @@ own repo and database.
 - The idempotency fingerprint uses `exclude_defaults=True`, so keys stored before the token fields
   existed still replay instead of returning 422.
 
+### `README.md` and `capstone.yaml`
+- The README is the entry point for a stranger: what it does, the diagram, the plan and pricing tables, the run steps, and an honest limitations list. `capstone.yaml` is the machine-readable version: how to run, seed, and which endpoints to probe.
+- `run:` waits for the database healthcheck (`docker compose up -d --wait`) before migrating, so a clean machine doesn't race the database.
+- Interview line: "I documented the system so a stranger can run it from a clean clone, and kept the limitations list honest, because that is what a reviewer trusts."
 
 ## Status
 - Schema, migrations, seed, idempotent metering, quota enforcement, Probes 1 and 2.
